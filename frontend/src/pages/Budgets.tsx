@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import dayjs from 'dayjs';
 import { budgetsApi, categoriesApi, reportsApi, type Budget } from '../api';
-import { toast } from 'sonner';
+import { 
+  PlusIcon, 
+  TrashIcon, 
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  DocumentDuplicateIcon,
+  CalendarIcon
+} from '@heroicons/react/24/outline';
+import { motion } from 'framer-motion';
 
 type BudgetRow = {
   id?: number;
@@ -17,6 +25,7 @@ export default function Budgets() {
   const [categories, setCategories] = useState<Array<{ id: number; name: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState<{ categoryId: number | ''; amount: number }>({ categoryId: '', amount: 0 });
+  const [showForm, setShowForm] = useState(false);
 
   const ym = useMemo(() => ({ year: cursor.year(), month: cursor.month() + 1 }), [cursor]);
 
@@ -36,14 +45,12 @@ export default function Budgets() {
 
       const mapped: BudgetRow[] = (bva as any[]).map((x) => {
         const b = [...byCat.values()].find((bb) => categories.find((c) => c.id === bb.categoryId)?.name === x.category);
-        // Prefer match by name, fallback by reverse map if possible
         const fromCat = categories.find((c) => c.name === x.category);
         const id = b?.id ?? (fromCat ? byCat.get(fromCat.id)?.id : undefined);
         const categoryId = b?.categoryId ?? fromCat?.id ?? 0;
         return { id, categoryId, category: x.category, amount: x.budget ?? 0, actual: x.actual ?? 0 } as BudgetRow;
       });
 
-      // Also include budgets that have no actuals yet (not returned by bva)
       list.forEach((b) => {
         if (!mapped.some((m) => m.categoryId === b.categoryId)) {
           const name = cats.find((c: any) => c.id === b.categoryId)?.name ?? 'Unknown';
@@ -54,7 +61,7 @@ export default function Budgets() {
       mapped.sort((a, b) => a.category.localeCompare(b.category));
       setRows(mapped);
     } catch (e) {
-      toast.error('Failed to load budgets');
+      console.error('Failed to load budgets:', e);
       setRows([]);
     } finally {
       setLoading(false);
@@ -74,13 +81,13 @@ export default function Budgets() {
     const optimistic: BudgetRow = { categoryId: creating.categoryId as number, category: cat?.name ?? 'Unknown', amount: creating.amount, actual: 0 };
     setRows((r) => [...r, optimistic]);
     setCreating({ categoryId: '', amount: 0 });
+    setShowForm(false);
     try {
       const saved = await budgetsApi.create({ categoryId: optimistic.categoryId, year: ym.year, month: ym.month, amount: optimistic.amount });
       setRows((r) => r.map((x) => (x === optimistic ? { ...x, id: saved.id } : x)));
-      toast.success('Budget created');
     } catch (e) {
       setRows((r) => r.filter((x) => x !== optimistic));
-      toast.error('Create failed');
+      console.error('Failed to create budget:', e);
     }
   };
 
@@ -92,123 +99,286 @@ export default function Budgets() {
       await budgetsApi.update(row.id, { amount: newAmount });
     } catch (e) {
       setRows((r) => r.map((x) => (x.id === row.id ? { ...x, amount: prev } : x)));
-      toast.error('Update failed');
+      console.error('Failed to update budget:', e);
     }
   };
 
   const onDelete = async (row: BudgetRow) => {
     if (!row.id) return;
+    if (!confirm('Bu bütçeyi silmek istediğinizden emin misiniz?')) return;
+    
     const prev = rows;
     setRows((r) => r.filter((x) => x.id !== row.id));
     try {
       await budgetsApi.delete(row.id);
-      toast.success('Deleted');
     } catch (e) {
       setRows(prev);
-      toast.error('Delete failed');
+      console.error('Failed to delete budget:', e);
     }
   };
 
   const rollover = async () => {
-    // Copy from previous month if current is empty
     const prevMonth = cursor.subtract(1, 'month');
     try {
       const prev = await budgetsApi.list(prevMonth.year(), prevMonth.month() + 1);
       if (!prev.length) {
-        toast.info('No previous budgets to copy');
+        alert('Kopyalanacak önceki bütçe bulunamadı');
         return;
       }
-      // optimistic add
+      
       const optimisticRows: BudgetRow[] = prev.map((b) => {
         const name = categories.find((c) => c.id === b.categoryId)?.name ?? 'Unknown';
         return { categoryId: b.categoryId, category: name, amount: b.amount, actual: 0 };
       });
       setRows((r) => [...r, ...optimisticRows]);
       await Promise.all(prev.map((b) => budgetsApi.create({ categoryId: b.categoryId, year: ym.year, month: ym.month, amount: b.amount })));
-      toast.success('Rollover completed');
       await load();
     } catch (e) {
-      toast.error('Rollover failed');
+      console.error('Failed to rollover budgets:', e);
       await load();
     }
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <button className="px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200" onClick={() => setCursor(cursor.subtract(1, 'month'))}>{'<'}</button>
-          <div className="font-semibold text-lg">{cursor.format('MMMM YYYY')}</div>
-          <button className="px-3 py-2 rounded-lg bg-gray-100 hover:bg-gray-200" onClick={() => setCursor(cursor.add(1, 'month'))}>{'>'}</button>
+  const formatCurrency = (amount: number) => {
+    return new Intl.NumberFormat('tr-TR', {
+      style: 'currency',
+      currency: 'TRY',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(amount);
+  };
+
+  if (loading) {
+    return (
+      <div className="main-content">
+        <div className="content-header">
+          <h1>Bütçeler</h1>
+          <p>Aylık bütçelerinizi yönetin</p>
         </div>
-        <div className="flex items-center gap-2">
-          <button className="px-3 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700" onClick={rollover}>Copy from previous</button>
+        <div className="content-body">
+          <div className="loading">
+            <div className="loading-spinner"></div>
+            Bütçeler yükleniyor...
+          </div>
         </div>
       </div>
+    );
+  }
 
-      <div className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="grid grid-cols-12 gap-2 font-medium text-sm text-gray-600 border-b pb-2">
-          <div className="col-span-5">Category</div>
-          <div className="col-span-2 text-right">Budget</div>
-          <div className="col-span-2 text-right">Actual</div>
-          <div className="col-span-2">Progress</div>
-          <div className="col-span-1"></div>
-        </div>
-        <div className="divide-y">
-          {loading && <div className="py-6 text-sm text-gray-500">Loading...</div>}
-          {!loading && rows.length === 0 && <div className="py-6 text-sm text-gray-500">No budgets yet. Create one below.</div>}
-          {rows.map((r) => (
-            <div key={(r.id ?? 'new') + '-' + r.categoryId} className="grid grid-cols-12 gap-2 items-center py-2">
-              <div className="col-span-5">{r.category}</div>
-              <div className="col-span-2 text-right">
+  return (
+    <div className="main-content">
+      <div className="content-header">
+        <h1>Bütçeler</h1>
+        <p>Aylık bütçelerinizi görüntüleyin ve yönetin</p>
+      </div>
+      
+      <div className="content-body">
+        {/* Month Navigation */}
+        <motion.div 
+          className="dashboard-card"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <button 
+                className="btn btn-secondary"
+                onClick={() => setCursor(cursor.subtract(1, 'month'))}
+              >
+                <ChevronLeftIcon width={20} height={20} />
+              </button>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <CalendarIcon width={20} height={20} style={{ color: '#6b7280' }} />
+                <span style={{ fontSize: '1.25rem', fontWeight: 600 }}>
+                  {cursor.format('MMMM YYYY')}
+                </span>
+              </div>
+              <button 
+                className="btn btn-secondary"
+                onClick={() => setCursor(cursor.add(1, 'month'))}
+              >
+                <ChevronRightIcon width={20} height={20} />
+              </button>
+            </div>
+            
+            <div style={{ display: 'flex', gap: '12px' }}>
+              <button 
+                className="btn btn-secondary"
+                onClick={rollover}
+              >
+                <DocumentDuplicateIcon width={16} height={16} />
+                Önceki Aydan Kopyala
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={() => setShowForm(!showForm)}
+              >
+                <PlusIcon width={16} height={16} />
+                Yeni Bütçe
+              </button>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Create Budget Form */}
+        {showForm && (
+          <motion.div 
+            className="form-container"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.3 }}
+          >
+            <h3 style={{ marginBottom: '20px', fontSize: '1.125rem', fontWeight: 600 }}>Yeni Bütçe</h3>
+            
+            <div className="form-grid">
+              <div className="form-field">
+                <label>Kategori</label>
+                <select
+                  value={creating.categoryId}
+                  onChange={(e) => setCreating((f) => ({ ...f, categoryId: e.target.value ? parseInt(e.target.value) : '' }))}
+                >
+                  <option value="">Kategori seçin</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              
+              <div className="form-field">
+                <label>Bütçe Tutarı</label>
                 <input
                   type="number"
-                  className="w-28 text-right px-2 py-1 border rounded-md"
-                  value={r.amount}
-                  onChange={(e) => onUpdate(r, parseFloat(e.target.value) || 0)}
+                  placeholder="0.00"
+                  value={creating.amount}
+                  onChange={(e) => setCreating((f) => ({ ...f, amount: parseFloat(e.target.value) || 0 }))}
                 />
               </div>
-              <div className="col-span-2 text-right">{Math.abs(r.actual).toFixed(2)}</div>
-              <div className="col-span-2">
-                <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
-                  <div className={`h-full ${pct(r.actual, r.amount) < 80 ? 'bg-green-500' : pct(r.actual, r.amount) < 100 ? 'bg-yellow-500' : 'bg-red-500'}`} style={{ width: pct(r.actual, r.amount) + '%' }} />
-                </div>
-                <div className="text-xs text-gray-500 mt-1">{pct(r.actual, r.amount)}%</div>
-              </div>
-              <div className="col-span-1 text-right">
-                <button className="text-red-600 hover:underline" onClick={() => onDelete(r)}>Delete</button>
-              </div>
             </div>
-          ))}
-        </div>
-      </div>
+            
+            <div className="form-actions">
+              <button 
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowForm(false);
+                  setCreating({ categoryId: '', amount: 0 });
+                }}
+              >
+                İptal
+              </button>
+              <button 
+                className="btn btn-primary"
+                onClick={onCreate}
+                disabled={!creating.categoryId || creating.amount <= 0}
+              >
+                <PlusIcon width={16} height={16} />
+                Bütçe Ekle
+              </button>
+            </div>
+          </motion.div>
+        )}
 
-      <div className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="font-medium mb-3">Create budget</div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="min-w-48 px-3 py-2 border rounded-md"
-            value={creating.categoryId}
-            onChange={(e) => setCreating((f) => ({ ...f, categoryId: e.target.value ? parseInt(e.target.value) : '' }))}
-          >
-            <option value="">Select category</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            className="w-40 px-3 py-2 border rounded-md"
-            placeholder="Amount"
-            value={creating.amount}
-            onChange={(e) => setCreating((f) => ({ ...f, amount: parseFloat(e.target.value) || 0 }))}
-          />
-          <button className="px-4 py-2 rounded-md bg-green-600 text-white hover:bg-green-700" onClick={onCreate}>
-            Add
-          </button>
-        </div>
+        {/* Budgets Table */}
+        <motion.div 
+          className="table-container"
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.2 }}
+        >
+          <div className="table-header">
+            <div className="table-title">Bütçe Listesi</div>
+            <div style={{ fontSize: '0.875rem', color: '#6b7280' }}>
+              {rows.length} bütçe
+            </div>
+          </div>
+          
+          {rows.length === 0 ? (
+            <div className="empty-state">
+              <CalendarIcon />
+              <h3>Henüz bütçe yok</h3>
+              <p>İlk bütçenizi ekleyerek başlayın.</p>
+            </div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Kategori</th>
+                  <th>Bütçe</th>
+                  <th>Gerçekleşen</th>
+                  <th>İlerleme</th>
+                  <th>İşlemler</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <motion.tr 
+                    key={(row.id ?? 'new') + '-' + row.categoryId}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: index * 0.05 }}
+                  >
+                    <td>
+                      <span style={{ fontWeight: 500 }}>{row.category}</span>
+                    </td>
+                    <td>
+                      <input
+                        type="number"
+                        style={{
+                          width: '120px',
+                          textAlign: 'right',
+                          padding: '8px 12px',
+                          border: '2px solid #e5e7eb',
+                          borderRadius: '8px',
+                          fontSize: '0.875rem'
+                        }}
+                        value={row.amount}
+                        onChange={(e) => onUpdate(row, parseFloat(e.target.value) || 0)}
+                      />
+                    </td>
+                    <td className="amount expense">
+                      {formatCurrency(Math.abs(row.actual))}
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ 
+                          height: '8px', 
+                          background: '#e5e7eb', 
+                          borderRadius: '4px', 
+                          overflow: 'hidden' 
+                        }}>
+                          <div 
+                            style={{ 
+                              height: '100%', 
+                              width: `${pct(row.actual, row.amount)}%`,
+                              background: pct(row.actual, row.amount) < 80 ? '#10b981' : 
+                                         pct(row.actual, row.amount) < 100 ? '#f59e0b' : '#ef4444'
+                            }} 
+                          />
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                          {pct(row.actual, row.amount)}%
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <button 
+                        className="btn btn-danger"
+                        style={{ padding: '6px 12px', fontSize: '0.75rem' }}
+                        onClick={() => onDelete(row)}
+                      >
+                        <TrashIcon width={14} height={14} />
+                        Sil
+                      </button>
+                    </td>
+                  </motion.tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </motion.div>
       </div>
     </div>
   );

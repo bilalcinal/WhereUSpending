@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Link, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import './App.css';
 import { useEffect, useState } from 'react';
 import Dashboard from './pages/Dashboard';
@@ -9,20 +9,110 @@ import Recurring from './pages/Recurring';
 import Tags from './pages/Tags';
 import Login from './pages/Login';
 import { useAuth } from './store/auth';
+import { 
+  ChartBarIcon, 
+  BanknotesIcon, 
+  CreditCardIcon, 
+  CalendarIcon, 
+  TagIcon, 
+  ArrowRightOnRectangleIcon,
+  Bars3Icon
+} from '@heroicons/react/24/outline';
+import { motion } from 'framer-motion';
 
-function Shell({ children }: { children: React.ReactNode }) {
+function Sidebar({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const auth = useAuth();
+  const location = useLocation();
+  
+  const navItems = [
+    { path: '/dashboard', name: 'Dashboard', icon: ChartBarIcon },
+    { path: '/accounts', name: 'Hesaplar', icon: BanknotesIcon },
+    { path: '/transactions', name: 'İşlemler', icon: CreditCardIcon },
+    { path: '/budgets', name: 'Bütçeler', icon: CalendarIcon },
+    { path: '/recurring', name: 'Tekrarlayan', icon: CalendarIcon },
+    { path: '/tags', name: 'Kategoriler', icon: TagIcon },
+  ];
+
+  const handleLogout = () => {
+    auth.logout();
+  };
+
+  return (
+    <>
+      {/* Mobile overlay */}
+      {isOpen && (
+        <div 
+          className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
+          onClick={onClose}
+        />
+      )}
+      
+      {/* Sidebar */}
+      <motion.div
+        className={`sidebar ${isOpen ? 'open' : ''}`}
+        initial={{ x: -280 }}
+        animate={{ x: isOpen ? 0 : -280 }}
+        transition={{ type: "spring", stiffness: 300, damping: 30 }}
+      >
+        <div className="sidebar-header">
+          <h2>Finans Takip</h2>
+          <p>Harcamalarınızı yönetin</p>
+        </div>
+        
+        <nav className="sidebar-nav">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = location.pathname === item.path;
+            
+            return (
+              <Link
+                key={item.path}
+                to={item.path}
+                className={`nav-item ${isActive ? 'active' : ''}`}
+                onClick={onClose}
+              >
+                <Icon />
+                {item.name}
+              </Link>
+            );
+          })}
+        </nav>
+        
+        <div style={{ padding: '16px 24px', flexShrink: 0 }}>
+          <button
+            onClick={handleLogout}
+            className="nav-item"
+            style={{ width: '100%', justifyContent: 'flex-start' }}
+          >
+            <ArrowRightOnRectangleIcon />
+            Çıkış Yap
+          </button>
+        </div>
+      </motion.div>
+    </>
+  );
+}
+
+function Layout({ children }: { children: React.ReactNode }) {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   return (
     <div className="app">
-      <nav className="nav">
-        <Link to="/dashboard">Dashboard</Link>
-        <Link to="/accounts">Accounts</Link>
-        <Link to="/transactions">Transactions</Link>
-        <Link to="/budgets">Budgets</Link>
-        <Link to="/recurring">Recurring</Link>
-        <Link to="/tags">Categories</Link>
-        <Link to="/login" className="right">Login</Link>
-      </nav>
-      {children}
+      {/* Mobile menu button */}
+      <button
+        className="mobile-menu-button"
+        onClick={() => setSidebarOpen(true)}
+      >
+        <Bars3Icon width={24} height={24} />
+      </button>
+
+      {/* Sidebar */}
+      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+
+      {/* Main content */}
+      <div className="main-content">
+        {children}
+      </div>
     </div>
   );
 }
@@ -41,19 +131,28 @@ function AppRoutes() {
     if (location.pathname !== '/login') auth.setLastRoute(location.pathname);
   }, [location.pathname]);
 
-  return (
-    <Shell>
+  if (!isAuthed) {
+    return (
       <Routes>
-        <Route path="/login" element={isAuthed ? <Navigate to={auth.lastRoute ?? '/dashboard'} replace /> : <Login onLoggedIn={() => setIsAuthed(true)} />} />
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="/dashboard" element={isAuthed ? <Dashboard /> : <Navigate to="/login" replace />} />
-        <Route path="/accounts" element={isAuthed ? <Accounts /> : <Navigate to="/login" replace />} />
-        <Route path="/transactions" element={isAuthed ? <Transactions /> : <Navigate to="/login" replace />} />
-        <Route path="/budgets" element={isAuthed ? <Budgets /> : <Navigate to="/login" replace />} />
-        <Route path="/recurring" element={isAuthed ? <Recurring /> : <Navigate to="/login" replace />} />
-        <Route path="/tags" element={isAuthed ? <Tags /> : <Navigate to="/login" replace />} />
+        <Route path="/login" element={<Login onLoggedIn={() => setIsAuthed(true)} />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
-    </Shell>
+    );
+  }
+
+  return (
+    <Layout>
+      <Routes>
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/accounts" element={<Accounts />} />
+        <Route path="/transactions" element={<Transactions />} />
+        <Route path="/budgets" element={<Budgets />} />
+        <Route path="/recurring" element={<Recurring />} />
+        <Route path="/tags" element={<Tags />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
+    </Layout>
   );
 }
 

@@ -7,6 +7,7 @@ type AuthState = {
     lastRoute: string | null;
     setTokens: (t: { accessToken: string; refreshToken: string; email?: string | null }) => void;
     clear: () => void;
+    logout: () => void;
     setLastRoute: (path: string | null) => void;
     hydrate: () => void;
 };
@@ -23,6 +24,11 @@ export const useAuth = create<AuthState>((set) => ({
     clear: () => {
         set({ accessToken: null, refreshToken: null, userEmail: null });
         localStorage.removeItem('auth');
+    },
+    logout: () => {
+        set({ accessToken: null, refreshToken: null, userEmail: null, lastRoute: null });
+        localStorage.removeItem('auth');
+        window.location.href = '/login';
     },
     setLastRoute: (path) => set({ lastRoute: path }),
     hydrate: () => {
